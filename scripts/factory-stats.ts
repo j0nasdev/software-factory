@@ -56,12 +56,23 @@ const tok = (n: number) =>
   n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(".", ",")} Mio.`
   : n >= 1_000 ? `${Math.round(n / 1_000)} Tsd.`
   : String(n);
-function tokenLine(rs: Run[]) {
+// Ein Block pro Phase: Summe, dann Eingabe aufgeteilt (normal / Cache geschrieben / Cache gelesen), dann Ausgabe.
+// Eingabe gesamt = normal + Cache geschrieben + Cache gelesen.
+function tokenBlock(title: string, rs: Run[]) {
+  const pad = (s: string) => s.padEnd(29);
   const t = tokenSum(rs);
-  if (t.withData === 0) return "keine Token-Daten";
-  const cacheShare = pct(t.cacheRead, t.all);
+  if (t.withData === 0) {
+    console.log(`${pad(title)}keine Token-Daten`);
+    return;
+  }
+  const inputAll = t.input + t.cacheWrite + t.cacheRead;
   const missing = rs.length - t.withData;
-  return `${tok(t.all)} gesamt · Ausgabe ${tok(t.output)} · Cache gelesen ${cacheShare}` + (missing ? ` · ${missing} Lauf/Läufe ohne Daten` : "");
+  console.log(`${pad(title)}${tok(t.all)} gesamt` + (missing ? ` · ${missing} Lauf/Läufe ohne Daten` : ""));
+  console.log(`${pad("  Eingabe")}${tok(inputAll)}`);
+  console.log(`${pad("    normal")}${tok(t.input)} (${pct(t.input, inputAll)})`);
+  console.log(`${pad("    Cache geschrieben")}${tok(t.cacheWrite)} (${pct(t.cacheWrite, inputAll)})`);
+  console.log(`${pad("    Cache gelesen")}${tok(t.cacheRead)} (${pct(t.cacheRead, inputAll)})`);
+  console.log(`${pad("  Ausgabe")}${tok(t.output)}`);
 }
 
 const byPhase = (p: Run["phase"]) => runs.filter((r) => r.phase === p);
@@ -110,7 +121,12 @@ console.log(`  zurückgegeben              ${summary.abnahme.zurueckgegeben}`);
 console.log(`  nicht bestanden (du entsch.) ${summary.abnahme.nichtBestandenMensch}`);
 console.log(`\nFehlgeschlagen               ${summary.fehlgeschlagen}`);
 console.log(`Kosten-Gegenwert (API-Preis) ${usd(summary.kostenGegenwertUsd)}  · läuft über dein Abo, zählt gegen dessen Limits`);
-console.log(`\nTokens                       ${tokenLine(runs)}`);
-console.log(`  Prüfung                    ${tokenLine(checks)}`);
-console.log(`  Entwicklung                ${tokenLine(builds)}`);
-console.log(`  Abnahme                    ${tokenLine(accepts)}\n`);
+console.log("");
+tokenBlock("Tokens (alle Phasen)", runs);
+console.log("");
+tokenBlock("Tokens Prüfung", checks);
+console.log("");
+tokenBlock("Tokens Entwicklung", builds);
+console.log("");
+tokenBlock("Tokens Abnahme", accepts);
+console.log("");
