@@ -118,11 +118,8 @@ $(cat /work/prompt.md)"; CODE=$?
 
 $(step_text finish)"; CODE=$?
   fi
-  # Eine Gesamtzeile für den Runner: Kosten, Schritte und Dauer aller Aufrufe zusammen
-  jq -s -c '[.[] | select(.type == "result")] | {type: "result", subtype: "factory-total",
-      is_error: (map(.is_error // false) | any), num_turns: (map(.num_turns // 0) | add // 0),
-      duration_ms: (map(.duration_ms // 0) | add // 0), total_cost_usd: (map(.total_cost_usd // 0) | add // 0),
-      result: (last.result // "")}' /work/claude.jsonl >> /work/claude.jsonl 2>/dev/null
+  # Eine Gesamtzeile für den Runner: Kosten, Schritte, Dauer und Tokens aller Aufrufe zusammen
+  jq -s -c -f /factory/total.jq /work/claude.jsonl >> /work/claude.jsonl 2>/dev/null
 else
   log "Starte Claude Code ($MODEL, Phase: $PHASE, Workflow: $WORKFLOW) für $REPO#$ISSUE auf $BRANCH"
   run_claude "$(cat /work/prompt.md)"; CODE=$?

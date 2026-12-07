@@ -418,6 +418,43 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
   return null;
 }
 
+// ---------- Tokens ----------
+
+export type Tokens = { input: number; output: number; cacheWrite: number; cacheRead: number };
+
+/**
+ * Tokens eines Laufs aus der Abschlusszeile von Claude Code.
+ * 1. Gesamtzeile aus dem Pocock-Bau (mehrere Aufrufe) bringt die Summe schon mit: factory_tokens
+ * 2. Sonst modelUsage: pro Modell aufgeschlüsselt, inkl. Sub-Agents
+ * 3. Sonst usage: nur der Hauptverlauf
+ */
+export function tokensOf(result: any): Tokens | null {
+  if (result?.factory_tokens) return result.factory_tokens;
+
+  const models = Object.values(result?.modelUsage ?? {}) as any[];
+  if (models.length > 0) {
+    let input = 0, output = 0, cacheWrite = 0, cacheRead = 0;
+    for (const m of models) {
+      input += m.inputTokens ?? 0;
+      output += m.outputTokens ?? 0;
+      cacheWrite += m.cacheCreationInputTokens ?? 0;
+      cacheRead += m.cacheReadInputTokens ?? 0;
+    }
+    return { input, output, cacheWrite, cacheRead };
+  }
+
+  const u = result?.usage;
+  if (u) {
+    return {
+      input: u.input_tokens ?? 0,
+      output: u.output_tokens ?? 0,
+      cacheWrite: u.cache_creation_input_tokens ?? 0,
+      cacheRead: u.cache_read_input_tokens ?? 0,
+    };
+  }
+  return null;
+}
+
 /** Wertet einen beendeten Container aus und räumt ihn weg. `reason` = Grund, warum der Runner ihn beendet hat. */
 async function finish(cfg: Config, c: Container, reason?: string) {
   const dir = jobDir(cfg, c.repo, c.issue);
@@ -437,11 +474,12 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir, status.pr);
   const ended = !problem;
   const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : "failed";
+  const tokens = tokensOf(result);
 
   log("job:finished", {
     repo: c.repo, issue: c.issue, phase: c.phase, exitCode: c.exitCode, status: metricStatus, problem,
     minutes: result.duration_ms ? Math.round(result.duration_ms / 60000) : null,
-    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
+    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, tokens,
   });
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
   // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für den Verbesserungs-Lauf
@@ -452,7 +490,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode, exitCode: c.exitCode,
       status: metricStatus, problem, reported: status,
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
-      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
+      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, tokens, errTail,
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
@@ -460,7 +498,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
-    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
+    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, tokens, model: cfg.model,
   }) + "\n");
 
   if (ended) {

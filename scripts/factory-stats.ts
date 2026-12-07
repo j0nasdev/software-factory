@@ -13,7 +13,9 @@ import { existsSync, readFileSync } from "node:fs";
 type Run = {
   t: string; repo: string; issue: number; phase: "check" | "build" | "accept"; mode?: string;
   status: string; seconds: number | null; turns: number | null; costUsd: number | null; model?: string;
+  tokens?: Tokens | null; // erst seit der Token-Erweiterung vorhanden, ältere Läufe haben keine
 };
+type Tokens = { input: number; output: number; cacheWrite: number; cacheRead: number };
 
 const file = process.env.FACTORY_METRICS ?? "/var/lib/software-factory/metrics.jsonl";
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
@@ -35,6 +37,32 @@ const median = (xs: number[]) => { if (!xs.length) return 0; const s = [...xs].s
 const min = (sec: number) => `${(sec / 60).toFixed(1).replace(".", ",")} Min.`;
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)} %` : "–");
 const usd = (x: number) => `${x.toFixed(2).replace(".", ",")} $`;
+
+// Tokens: Summe über mehrere Läufe. Läufe ohne Token-Daten werden übersprungen und mitgezählt.
+function tokenSum(rs: Run[]) {
+  const total = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0, all: 0, withData: 0 };
+  for (const r of rs) {
+    if (!r.tokens) continue;
+    total.input += r.tokens.input;
+    total.output += r.tokens.output;
+    total.cacheWrite += r.tokens.cacheWrite;
+    total.cacheRead += r.tokens.cacheRead;
+    total.withData++;
+  }
+  total.all = total.input + total.output + total.cacheWrite + total.cacheRead;
+  return total;
+}
+const tok = (n: number) =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(".", ",")} Mio.`
+  : n >= 1_000 ? `${Math.round(n / 1_000)} Tsd.`
+  : String(n);
+function tokenLine(rs: Run[]) {
+  const t = tokenSum(rs);
+  if (t.withData === 0) return "keine Token-Daten";
+  const cacheShare = pct(t.cacheRead, t.all);
+  const missing = rs.length - t.withData;
+  return `${tok(t.all)} gesamt · Ausgabe ${tok(t.output)} · Cache gelesen ${cacheShare}` + (missing ? ` · ${missing} Lauf/Läufe ohne Daten` : "");
+}
 
 const byPhase = (p: Run["phase"]) => runs.filter((r) => r.phase === p);
 const checks = byPhase("check"), builds = byPhase("build"), accepts = byPhase("accept");
@@ -59,6 +87,7 @@ const summary = {
   abnahme: { laeufe: accepts.length, bestanden: accepts.filter((r) => r.status === "review").length, zurueckgegeben: accepts.filter((r) => r.status === "working").length, nichtBestandenMensch: accepts.filter((r) => r.status === "unresolved").length, beimErstenMalBestanden: firstPass, mitAbnahme: firstAccept.length },
   fehlgeschlagen: runs.filter((r) => r.status === "failed").length,
   kostenGegenwertUsd: sum(runs.map((r) => r.costUsd ?? 0)),
+  tokens: { gesamt: tokenSum(runs), pruefung: tokenSum(checks), entwicklung: tokenSum(builds), abnahme: tokenSum(accepts) },
 };
 
 if (process.argv.includes("--json")) { console.log(JSON.stringify(summary, null, 2)); process.exit(0); }
@@ -80,4 +109,8 @@ console.log(`  beim ersten Mal bestanden  ${firstPass} von ${firstAccept.length}
 console.log(`  zurückgegeben              ${summary.abnahme.zurueckgegeben}`);
 console.log(`  nicht bestanden (du entsch.) ${summary.abnahme.nichtBestandenMensch}`);
 console.log(`\nFehlgeschlagen               ${summary.fehlgeschlagen}`);
-console.log(`Kosten-Gegenwert (API-Preis) ${usd(summary.kostenGegenwertUsd)}  · läuft über dein Abo, zählt gegen dessen Limits\n`);
+console.log(`Kosten-Gegenwert (API-Preis) ${usd(summary.kostenGegenwertUsd)}  · läuft über dein Abo, zählt gegen dessen Limits`);
+console.log(`\nTokens                       ${tokenLine(runs)}`);
+console.log(`  Prüfung                    ${tokenLine(checks)}`);
+console.log(`  Entwicklung                ${tokenLine(builds)}`);
+console.log(`  Abnahme                    ${tokenLine(accepts)}\n`);

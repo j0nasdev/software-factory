@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildPrompt, caddyConfig, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
-  reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
+  reworksSinceApproval, setFactoryLogin, tokensOf, writeJobFile, type Config,
 } from "./main.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "sf-test-"));
@@ -227,4 +227,45 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
     startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
   const posted = calls.map((x) => x.stdin).join("\n");
   assert.ok(!posted.includes("GEHEIM"));
+});
+
+// ---------- Tokens ----------
+
+test("tokensOf nimmt die fertige Summe aus der Pocock-Gesamtzeile", () => {
+  const t = { input: 1, output: 2, cacheWrite: 3, cacheRead: 4 };
+  assert.deepEqual(tokensOf({ factory_tokens: t, modelUsage: { x: { inputTokens: 99 } } }), t);
+});
+
+test("tokensOf addiert modelUsage über alle Modelle (inkl. Sub-Agents)", () => {
+  const r = { modelUsage: {
+    "claude-opus": { inputTokens: 10, outputTokens: 20, cacheCreationInputTokens: 30, cacheReadInputTokens: 40 },
+    "claude-haiku": { inputTokens: 1, outputTokens: 2, cacheCreationInputTokens: 3, cacheReadInputTokens: 4 },
+  }, usage: { input_tokens: 999 } };
+  assert.deepEqual(tokensOf(r), { input: 11, output: 22, cacheWrite: 33, cacheRead: 44 });
+});
+
+test("tokensOf fällt auf usage zurück und liefert null ohne Daten", () => {
+  assert.deepEqual(tokensOf({ usage: { input_tokens: 5, output_tokens: 6 } }), { input: 5, output: 6, cacheWrite: 0, cacheRead: 0 });
+  assert.equal(tokensOf({}), null);
+  assert.equal(tokensOf(undefined), null);
+});
+
+test("total.jq fasst alle Abschlusszeilen eines Pocock-Baus zusammen", () => {
+  const lines = [
+    { type: "system", subtype: "init" },
+    { type: "result", num_turns: 5, duration_ms: 1000, total_cost_usd: 1.5, result: "a",
+      modelUsage: { m: { inputTokens: 10, outputTokens: 20, cacheCreationInputTokens: 30, cacheReadInputTokens: 40 } } },
+    { type: "assistant", message: {} },
+    { type: "result", num_turns: 7, duration_ms: 2000, total_cost_usd: 2.5, result: "b",
+      usage: { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 4 } },
+  ].map((l) => JSON.stringify(l)).join("\n") + "\n";
+  const dir = tmp();
+  writeFileSync(join(dir, "claude.jsonl"), lines);
+  const out = JSON.parse(execFileSync("jq", ["-s", "-c", "-f", join(import.meta.dirname, "../image/total.jq"), join(dir, "claude.jsonl")], { encoding: "utf8" }));
+  assert.equal(out.type, "result");
+  assert.equal(out.num_turns, 12);
+  assert.equal(out.total_cost_usd, 4);
+  assert.equal(out.result, "b");
+  assert.deepEqual(out.factory_tokens, { input: 11, output: 22, cacheWrite: 33, cacheRead: 44 });
+  assert.deepEqual(tokensOf(out), { input: 11, output: 22, cacheWrite: 33, cacheRead: 44 });
 });
