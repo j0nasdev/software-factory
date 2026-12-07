@@ -15,6 +15,8 @@ RUN apt-get update -qq \
 # Playwright als globales Paket (Browser sind im Basis-Image schon vorhanden)
 RUN npm install -g playwright@1.65.0 && npm cache clean --force
 ENV NODE_PATH=/usr/lib/node_modules
+# Node 26 bringt corepack nicht mehr mit (für pnpm-/yarn-Projekte)
+RUN npm install -g corepack && corepack enable && npm cache clean --force
 
 # Factory-Werkzeuge, Playbook und Workflow
 COPY image/bin/ /usr/local/bin/
