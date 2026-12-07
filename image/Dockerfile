@@ -16,7 +16,8 @@ RUN apt-get update -qq \
 RUN npm install -g playwright@1.65.0 && npm cache clean --force
 ENV NODE_PATH=/usr/lib/node_modules
 # Node 26 bringt corepack nicht mehr mit (für pnpm-/yarn-Projekte)
-RUN npm install -g corepack && corepack enable && npm cache clean --force
+RUN npm uninstall -g yarn ; rm -f /usr/bin/yarn /usr/bin/yarnpkg \
+ && npm install -g corepack && corepack enable && npm cache clean --force
 
 # Factory-Werkzeuge, Playbook und Workflow
 COPY image/bin/ /usr/local/bin/
